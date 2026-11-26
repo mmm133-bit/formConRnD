@@ -1,0 +1,50 @@
+[
+ {
+  "iter": 0,
+  "eval_return": -1041.785400390625,
+  "eval_success": 0.0,
+  "eval_final_err": 2.536163877588537
+ },
+ {
+  "iter": 1,
+  "train_reward": -3.58526349067688,
+  "train_success": NaN,
+  "train_err": NaN,
+  "std": 0.04999999701976776,
+  "pg": NaN,
+  "v": 0.46452149050310254,
+  "ent": NaN,
+  "kl": NaN,
+  "eval_return": -1041.785400390625,
+  "eval_success": 0.0,
+  "eval_final_err": 2.536163877588537
+ },
+ {
+  "iter": 2,
+  "train_reward": -3.4673197269439697,
+  "train_success": NaN,
+  "train_err": NaN,
+  "std": 0.049986548721790314,
+  "pg": 0.005994102928525535,
+  "v": 0.320705791702494,
+  "ent": 0.0,
+  "kl": 0.008110477141599404,
+  "eval_return": -1053.7587890625,
+  "eval_success": 0.0,
+  "eval_final_err": 2.586327465221263
+ },
+ {
+  "iter": 3,
+  "train_reward": -3.357738971710205,
+  "train_success": NaN,
+  "train_err": NaN,
+  "std": 0.04998528212308884,
+  "pg": -0.003951336240788805,
+  "v": 0.1727397475624457,
+  "ent": 0.0,
+  "kl": 0.008102102380803444,
+  "eval_return": -1059.0634765625,
+  "eval_success": 0.0,
+  "eval_final_err": 2.611112891246262
+ }
+]
