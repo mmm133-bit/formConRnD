@@ -64,7 +64,7 @@ class DisplacementFormationConfig:
     huber_delta: float = 0.1
     w_effort: float = 0.02
     w_rate: float = 0.2
-    w_collision: float = 600.0      # large on purpose: must outweigh the time lost by detouring
+    w_collision: float = 2000.0      # large on purpose: must outweigh the time lost by detouring
     safe_dist: float = 0.4
     success_bonus: float = 5.0
     # ---- analytic expert (BC warm start and baseline) ----

@@ -39,6 +39,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn as nn
+import dataclasses
+
+
 
 
 def add_common_args(p):
@@ -52,9 +55,10 @@ def add_common_args(p):
                    help="independent training runs with seeds seed, seed+1, ...; also writes mean/std across runs")
     g.add_argument("--device", default="cpu")
     g.add_argument("--eval_only", default=None, metavar="CKPT", help="skip training, evaluate this checkpoint")
+    g.add_argument("--bc_avoid_scale", type=float, default=1.0, help="scale avoid_radius/avoid_dist during BC demo collection only (default: 1.0 = no change)")
 
     g = p.add_argument_group("PPO")
-    add(g, "iters", int, 400, "PPO iterations")
+    add(g, "iters", int, 600, "PPO iterations")
     add(g, "num_envs", int, 64, "parallel environments for training")
     add(g, "rollout_len", int, 150, "steps per environment per iteration")
     add(g, "epochs", int, 8, "optimisation epochs per iteration")
@@ -427,7 +431,12 @@ def _run_one(name,make_env,args,seed,out_dir):
     actor=Actor(env.obs_dim,env.act_dim,args.hidden,math.log(args.init_std)).to(device)
     critic=Critic(env.N,env.obs_dim,args.hidden).to(device)
     vnorm=ValueNorm()
-    policy_fn=make_policy_fn(actor,device)
+
+
+
+
+    policy_fn = make_policy_fn(actor, "cpu")   # use this one everywhere below
+    
     def quick_eval():return summarize(rollout_eval(eval_env,policy_fn,seed+1000),eval_env)
     history=[];best_path=os.path.join(out_dir,'best.pt')
     bc_state=None
@@ -438,7 +447,15 @@ def _run_one(name,make_env,args,seed,out_dir):
         if not args.no_bc:
             # Use seed-matched demos across independent runs.
             bc_args=copy.copy(args);bc_args.seed=seed
+
+            orig_cfg = env.cfg
+            if args.bc_avoid_scale != 1.0:
+                env.cfg = dataclasses.replace(orig_cfg,
+                    avoid_radius=orig_cfg.avoid_radius * args.bc_avoid_scale,
+                    avoid_dist=orig_cfg.avoid_dist * args.bc_avoid_scale)
+
             behaviour_cloning(env,actor,bc_args,device)
+            env.cfg = orig_cfg
             bc_state=copy.deepcopy(actor.state_dict())
             torch.save(dict(actor=bc_state,args=vars(args)),os.path.join(out_dir,'bc_only.pt'))
         s0=quick_eval()
@@ -471,7 +488,7 @@ def _run_one(name,make_env,args,seed,out_dir):
                            eval_final_err=s['final_error_mean_m'])
                 line+=f' || EVAL succ {s["success_rate_%"]:5.1f}% held {s["success_held_at_end_%"]:5.1f}% err {s["final_error_mean_m"]:.4f} ret {s["episode_return"]:.1f}'
                 # Task success is primary, sustained success secondary, return tie-breaker.
-                score=(s['success_rate_%'],s['success_held_at_end_%'],s['episode_return'])
+                score=(s['success_rate_%'], round(-s['collision_violation_episodes_%'],1), s['success_held_at_end_%'], s['episode_return'])
                 if score>best_score and it>args.critic_warmup:
                     best_score=score
                     best_state=(copy.deepcopy(actor.state_dict()),copy.deepcopy(critic.state_dict()),copy.deepcopy(vnorm.state_dict()))

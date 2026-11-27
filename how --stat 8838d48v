@@ -1,0 +1,47 @@
+[33mcommit 49b08ab94c550887db81f227e751cf075081d4d5[m
+Author: mmm133-bit <ee24bt025@iitdh.ac.in>
+Date:   Fri Nov 27 01:31:55 2026 +0530
+
+    Initial backup
+
+ README.md                                          |   45 [32m+[m
+ __pycache__/displacement_formation.cpython-311.pyc |  Bin [31m0[m -> [32m16611[m bytes
+ __pycache__/distance_formation.cpython-311.pyc     |  Bin [31m0[m -> [32m17300[m bytes
+ __pycache__/mappo_core.cpython-311.pyc             |  Bin [31m0[m -> [32m60303[m bytes
+ __pycache__/safety.cpython-311.pyc                 |  Bin [31m0[m -> [32m4130[m bytes
+ __pycache__/target_tracking.cpython-311.pyc        |  Bin [31m0[m -> [32m16674[m bytes
+ displacement_formation.py                          |  256 [32m++[m
+ distance_formation.py                              |  269 [32m++[m
+ mappo_core.py                                      |  531 [32m+++[m
+ runs/displacement_based/bc_only.pt                 |  Bin [31m0[m -> [32m76433[m bytes
+ runs/displacement_based/best.pt                    |  Bin [31m0[m -> [32m161795[m bytes
+ runs/displacement_based/evaluation.png             |  Bin [31m0[m -> [32m283199[m bytes
+ runs/displacement_based/final_metrics.json         |   50 [32m+[m
+ runs/displacement_based/history.json               | 4528 [32m++++++++++++++++++++[m
+ runs/displacement_based/last.pt                    |  Bin [31m0[m -> [32m161795[m bytes
+ runs/displacement_based/training_curves.png        |  Bin [31m0[m -> [32m187524[m bytes
+ runs/distance_based/bc_only.pt                     |  Bin [31m0[m -> [32m76369[m bytes
+ runs/distance_based/best.pt                        |  Bin [31m0[m -> [32m161795[m bytes
+ runs/distance_based/evaluation.png                 |  Bin [31m0[m -> [32m287996[m bytes
+ runs/distance_based/final_metrics.json             |   34 [32m+[m
+ runs/distance_based/history.json                   | 4528 [32m++++++++++++++++++++[m
+ runs/distance_based/last.pt                        |  Bin [31m0[m -> [32m161795[m bytes
+ runs/distance_based/training_curves.png            |  Bin [31m0[m -> [32m175285[m bytes
+ runs/target_tracking/bc_only.pt                    |  Bin [31m0[m -> [32m76369[m bytes
+ runs/target_tracking/best.pt                       |  Bin [31m0[m -> [32m161795[m bytes
+ runs/target_tracking/evaluation.png                |  Bin [31m0[m -> [32m303081[m bytes
+ runs/target_tracking/final_metrics.json            |   50 [32m+[m
+ runs/target_tracking/history.json                  | 4528 [32m++++++++++++++++++++[m
+ runs/target_tracking/last.pt                       |  Bin [31m0[m -> [32m161795[m bytes
+ runs/target_tracking/training_curves.png           |  Bin [31m0[m -> [32m180867[m bytes
+ safety.py                                          |   56 [32m+[m
+ smoke/distance_based/bc_only.pt                    |  Bin [31m0[m -> [32m76369[m bytes
+ smoke/distance_based/best.pt                       |  Bin [31m0[m -> [32m161795[m bytes
+ smoke/distance_based/evaluation.png                |  Bin [31m0[m -> [32m255400[m bytes
+ smoke/distance_based/final_metrics.json            |   50 [32m+[m
+ smoke/distance_based/history.json                  |   50 [32m+[m
+ smoke/distance_based/last.pt                       |  Bin [31m0[m -> [32m161795[m bytes
+ smoke/distance_based/training_curves.png           |  Bin [31m0[m -> [32m117444[m bytes
+ target_tracking.py                                 |  249 [32m++[m
+ test_envs.py                                       |   70 [32m+[m
+ 40 files changed, 15294 insertions(+)
