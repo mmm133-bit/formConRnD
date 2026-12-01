@@ -1,0 +1,50 @@
+{
+ "MAPPO policy": {
+  "success_rate_%": 100.0,
+  "success_held_at_end_%": 59.0,
+  "within_tolerance_at_end_%": 78.5,
+  "position_and_speed_at_end_%": 78.0,
+  "collision_violation_episodes_%": 37.5,
+  "collision_violation_steps_%": 1.185,
+  "final_error_mean_m": 0.0380512327195142,
+  "final_error_max_m": 0.1011299156509666,
+  "time_to_success_mean_s": 7.46375,
+  "time_to_success_p90_s": 9.264999999999999,
+  "control_effort_|a|^2": 0.1286858767271042,
+  "action_rate_|da|^2": 0.007103951182216406,
+  "min_robot_separation_m": 0.012462469104550187,
+  "episode_return": -231.5714111328125
+ },
+ "BC only": {
+  "success_rate_%": 14.000000000000002,
+  "success_held_at_end_%": 0.0,
+  "within_tolerance_at_end_%": 0.0,
+  "position_and_speed_at_end_%": 0.0,
+  "collision_violation_episodes_%": 41.0,
+  "collision_violation_steps_%": 1.23,
+  "final_error_mean_m": 0.0976979331328301,
+  "final_error_max_m": 0.13929889714868593,
+  "time_to_success_mean_s": 5.785714285714286,
+  "time_to_success_p90_s": 7.115,
+  "control_effort_|a|^2": 0.12882953882217407,
+  "action_rate_|da|^2": 0.006685049273073673,
+  "min_robot_separation_m": 0.007580619050287323,
+  "episode_return": -242.06890869140625
+ },
+ "Analytic controller": {
+  "success_rate_%": 100.0,
+  "success_held_at_end_%": 100.0,
+  "within_tolerance_at_end_%": 100.0,
+  "position_and_speed_at_end_%": 100.0,
+  "collision_violation_episodes_%": 0.0,
+  "collision_violation_steps_%": 0.0,
+  "final_error_mean_m": 1.3227666071272983e-15,
+  "final_error_max_m": 5.879624161335844e-14,
+  "time_to_success_mean_s": 3.6317500000000003,
+  "time_to_success_p90_s": 4.65,
+  "control_effort_|a|^2": 0.14050720464088082,
+  "action_rate_|da|^2": 0.0004447826698137217,
+  "min_robot_separation_m": 0.48869771151449237,
+  "episode_return": -191.55523681640625
+ }
+}
