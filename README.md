@@ -43,3 +43,15 @@ Quick smoke test of the training code (should take a minute or so; not timed):
   `success_held_at_end_%` with `success_rate_%`; if held is lower, increase `hold_steps`.
 - `mappo_core.py` was desk-checked and statically checked but not executed where this was prepared (no PyTorch
   available). Run the smoke test above first.
+
+## Patch notes (selection fix, DAgger, full-length training episodes)
+- **Selection bug fixed.** The initial (BC) checkpoint's score was a 3-tuple while PPO candidates were 4-tuples, so no PPO
+  checkpoint could ever replace BC. Both now use `selection_score()`; `selected.json` and a `[select]` log line say which
+  iteration was saved (0 = BC starting point).
+- **Training episodes are full length by default** (the formation must be held, not just touched). The old behaviour,
+  ending an episode 0.5 s after success, is `--terminate_on_success`.
+- **DAgger** (`--dagger_iters 5`): the student drives, the teacher labels, so close-range states are covered. Off by default.
+- **`reset(seed)` also reseeds the channel noise** in the displacement environment, so a seed gives identical noise.
+- New metrics: `collision_depth_mean_m`, `collision_depth_p95_m` (how far into the safe zone, not only whether).
+- `--run_name NAME` keeps results in `runs/<task>/NAME/` instead of overwriting; a warning is printed if `best.pt` exists.
+- Under channel noise the analytic controller and `eval_shielded.py` use the TRUE state, so they are oracles, not baselines.

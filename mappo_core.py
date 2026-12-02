@@ -55,10 +55,13 @@ def add_common_args(p):
                    help="independent training runs with seeds seed, seed+1, ...; also writes mean/std across runs")
     g.add_argument("--device", default="cpu")
     g.add_argument("--eval_only", default=None, metavar="CKPT", help="skip training, evaluate this checkpoint")
+    g.add_argument("--run_name", default=None, help="results go to <out_dir>/<experiment>/<run_name>, so runs do not overwrite each other")
+    g.add_argument("--terminate_on_success", action="store_true",
+                   help="legacy behaviour: end TRAINING episodes 0.5 s after success. Default is full-length episodes, so the policy must keep the formation instead of coasting into the tolerance ball and ending the episode")
     g.add_argument("--bc_avoid_scale", type=float, default=1.0, help="scale avoid_radius/avoid_dist during BC demo collection only (default: 1.0 = no change)")
 
     g = p.add_argument_group("PPO")
-    add(g, "iters", int, 600, "PPO iterations")
+    add(g, "iters", int, 400, "PPO iterations")
     add(g, "num_envs", int, 64, "parallel environments for training")
     add(g, "rollout_len", int, 150, "steps per environment per iteration")
     add(g, "epochs", int, 8, "optimisation epochs per iteration")
@@ -66,7 +69,7 @@ def add_common_args(p):
     add(g, "gamma", float, 0.99, "discount")
     add(g, "gae_lambda", float, 0.95, "GAE lambda")
     add(g, "clip", float, 0.2, "PPO clip range")
-    add(g, "ent_coef", float, 0.0, "entropy bonus (0 = off)")
+    add(g, "ent_coef", float, 0.001, "entropy bonus (0 = off)")
     add(g, "vf_coef", float, 0.5, "value-loss weight")
     add(g, "max_grad_norm", float, 0.5, "gradient clipping")
     add(g, "target_kl", float, 0.02, "stop the epochs early when the KL exceeds 1.5x this")
@@ -80,6 +83,8 @@ def add_common_args(p):
     g.add_argument("--no_bc", action="store_true", help="train PPO from scratch")
     add(g, "bc_steps", int, 300, "demonstration steps (per environment) collected for BC")
     add(g, "bc_epochs", int, 30, "BC epochs")
+    add(g, "dagger_iters", int, 0, "DAgger rounds after BC: roll out the student, label its states with the teacher, retrain (0 = off; try 5)")
+    add(g, "dagger_steps", int, 100, "steps per environment collected in each DAgger round")
     add(g, "bc_noise", float, 0.2, "noise injected while collecting demos, so the data covers states the policy will visit")
     add(g, "bc_std", float, 0.05, "pre-tanh exploration std right after BC")
 
@@ -285,19 +290,39 @@ def behaviour_cloning(env,actor,args,device):
         ys.append(a_exp.reshape(-1,a_exp.shape[-1]).astype(np.float32))
         a_exec=np.clip(a_exp+rng.normal(0,args.bc_noise,a_exp.shape),-1,1)
         obs,*_=env.step(a_exec)
-    X=torch.as_tensor(np.concatenate(xs),dtype=torch.float32,device=device)
-    Y=torch.as_tensor(np.concatenate(ys),dtype=torch.float32,device=device)
-    print(f'[BC] {len(X)} (obs, expert action) pairs')
     opt=torch.optim.Adam(actor.net.parameters(),lr=1e-3)
-    for epoch in range(1,args.bc_epochs+1):
-        perm=torch.randperm(len(X),device=device)
-        total=0.
-        for idx in perm.split(2048):
-            loss=nn.functional.mse_loss(actor.mean(X[idx]),Y[idx])
-            opt.zero_grad(set_to_none=True);loss.backward();opt.step()
-            total+=loss.item()*len(idx)
-        if epoch%10==0 or epoch==1:
-            print(f'[BC] epoch {epoch}/{args.bc_epochs} mse {total/len(X):.6f}')
+
+    def fit(epochs,tag):
+        X=torch.as_tensor(np.concatenate(xs),dtype=torch.float32,device=device)
+        Y=torch.as_tensor(np.concatenate(ys),dtype=torch.float32,device=device)
+        print(f'[{tag}] {len(X)} (obs, expert action) pairs')
+        for epoch in range(1,epochs+1):
+            perm=torch.randperm(len(X),device=device)
+            total=0.
+            for idx in perm.split(2048):
+                loss=nn.functional.mse_loss(actor.mean(X[idx]),Y[idx])
+                opt.zero_grad(set_to_none=True);loss.backward();opt.step()
+                total+=loss.item()*len(idx)
+            if epoch%10==0 or epoch==1 or epoch==epochs:
+                print(f'[{tag}] epoch {epoch}/{epochs} mse {total/len(X):.6f}')
+
+    fit(args.bc_epochs,'BC')
+
+    # DAgger: the student drives, the teacher labels. This adds the states the STUDENT actually visits
+    # (e.g. close to a neighbour), which a safe teacher almost never visits in plain BC demos.
+    # Labels come from expert_action(), i.e. the teacher on the TRUE state; the student input is the
+    # (possibly noisy) observation.
+    for k in range(1,args.dagger_iters+1):
+        obs=env.reset(seed=args.seed+100+k)
+        for _ in range(args.dagger_steps):
+            a_exp=env.expert_action()
+            xs.append(obs.reshape(-1,obs.shape[-1]))
+            ys.append(a_exp.reshape(-1,a_exp.shape[-1]).astype(np.float32))
+            with torch.no_grad():
+                a_stu=actor.mean(torch.as_tensor(obs,dtype=torch.float32,device=device)).cpu().numpy()
+            a_exec=np.clip(a_stu+rng.normal(0,0.5*args.bc_noise,a_stu.shape),-1,1)
+            obs,*_=env.step(a_exec)
+        fit(max(args.bc_epochs//2,1),f'DAgger {k}/{args.dagger_iters}')
     with torch.no_grad():actor.log_std.fill_(math.log(args.bc_std))
     env.reset(seed=args.seed)
 
@@ -323,6 +348,12 @@ def rollout_eval(env,policy_fn,seed):
                 rew=np.array(rews),min_sep=np.array(seps),speed=np.array(speeds),targets=targets)
 
 
+def selection_score(s):
+    """Higher is better: task success, then FEWER collision episodes, then held-at-end, then return.
+    One function for the initial (BC) checkpoint AND every candidate, so the tuples always have the same shape."""
+    return (s['success_rate_%'],-round(s['collision_violation_episodes_%'],1),s['success_held_at_end_%'],s['episode_return'])
+
+
 def summarize(res,env):
     succ=res['success'];ever=succ.any(axis=0)
     t_first=np.where(ever,(succ.argmax(axis=0)+1)*env.dt,np.nan)
@@ -330,6 +361,7 @@ def summarize(res,env):
     final_speed=res['speed'][-1]
     act=res['act']
     violation=res['min_sep']<env.cfg.safe_dist
+    depth=np.maximum(env.cfg.safe_dist-res['min_sep'],0.)   # how far INTO the safe zone, per step
     return {
         'success_rate_%':float(100*ever.mean()),
         'success_held_at_end_%':float(100*succ[-1].mean()),
@@ -337,6 +369,8 @@ def summarize(res,env):
         'position_and_speed_at_end_%':float(100*((final_err<=env.tol)&(final_speed<=env.cfg.vel_tol)).mean()),
         'collision_violation_episodes_%':float(100*violation.any(axis=0).mean()),
         'collision_violation_steps_%':float(100*violation.mean()),
+        'collision_depth_mean_m':float(depth.max(axis=0).mean()),   # deepest intrusion per episode, averaged
+        'collision_depth_p95_m':float(np.percentile(depth.max(axis=0),95)),
         'final_error_mean_m':float(final_err.mean()),
         'final_error_max_m':float(final_err.max()),
         'time_to_success_mean_s':float(np.nanmean(t_first)) if ever.any() else float('nan'),
@@ -426,7 +460,9 @@ def _run_one(name,make_env,args,seed,out_dir):
     torch.manual_seed(seed);np.random.seed(seed)
     device=torch.device(args.device)
     os.makedirs(out_dir,exist_ok=True)
-    env=make_env(num_envs=args.num_envs,seed=seed)
+    if not args.eval_only and os.path.exists(os.path.join(out_dir,'best.pt')):
+        print(f'WARNING: {out_dir}/best.pt exists and will be overwritten (use --run_name to keep old runs)')
+    env=make_env(num_envs=args.num_envs,seed=seed,terminate_on_success=args.terminate_on_success)
     eval_env=make_env(num_envs=args.eval_envs,seed=seed+1000,auto_reset=False,terminate_on_success=False)
     actor=Actor(env.obs_dim,env.act_dim,args.hidden,math.log(args.init_std)).to(device)
     critic=Critic(env.N,env.obs_dim,args.hidden).to(device)
@@ -435,7 +471,7 @@ def _run_one(name,make_env,args,seed,out_dir):
 
 
 
-    policy_fn = make_policy_fn(actor, "cpu")   # use this one everywhere below
+    policy_fn=make_policy_fn(actor,device)
     
     def quick_eval():return summarize(rollout_eval(eval_env,policy_fn,seed+1000),eval_env)
     history=[];best_path=os.path.join(out_dir,'best.pt')
@@ -460,7 +496,7 @@ def _run_one(name,make_env,args,seed,out_dir):
             torch.save(dict(actor=bc_state,args=vars(args)),os.path.join(out_dir,'bc_only.pt'))
         s0=quick_eval()
         print(f'[init] success {s0["success_rate_%"]:.0f}% err {s0["final_error_mean_m"]:.4f} return {s0["episode_return"]:.1f}')
-        best_score=(s0['success_rate_%'],s0['success_held_at_end_%'],s0['episode_return'])
+        best_score=selection_score(s0);best_iter=0
         best_state=(copy.deepcopy(actor.state_dict()),copy.deepcopy(critic.state_dict()),copy.deepcopy(vnorm.state_dict()))
         history.append(dict(iter=0,eval_return=s0['episode_return'],eval_success=s0['success_rate_%'],
                             eval_final_err=s0['final_error_mean_m']))
@@ -488,9 +524,9 @@ def _run_one(name,make_env,args,seed,out_dir):
                            eval_final_err=s['final_error_mean_m'])
                 line+=f' || EVAL succ {s["success_rate_%"]:5.1f}% held {s["success_held_at_end_%"]:5.1f}% err {s["final_error_mean_m"]:.4f} ret {s["episode_return"]:.1f}'
                 # Task success is primary, sustained success secondary, return tie-breaker.
-                score=(s['success_rate_%'], round(-s['collision_violation_episodes_%'],1), s['success_held_at_end_%'], s['episode_return'])
+                score=selection_score(s)
                 if score>best_score and it>args.critic_warmup:
-                    best_score=score
+                    best_score=score;best_iter=it
                     best_state=(copy.deepcopy(actor.state_dict()),copy.deepcopy(critic.state_dict()),copy.deepcopy(vnorm.state_dict()))
                     save_checkpoint(best_path,actor,critic,vnorm,args)
                     line+=' *best*'
@@ -500,6 +536,9 @@ def _run_one(name,make_env,args,seed,out_dir):
         actor.load_state_dict(best_state[0]);critic.load_state_dict(best_state[1]);vnorm.load_state_dict(best_state[2])
         save_checkpoint(best_path,actor,critic,vnorm,args)
         with open(os.path.join(out_dir,'history.json'),'w') as f:json.dump(history,f,indent=1)
+        with open(os.path.join(out_dir,'selected.json'),'w') as f:
+            json.dump(dict(selected_iter=best_iter,is_bc_init=best_iter==0,score=list(best_score)),f,indent=1)
+        print(f'[select] saved model = iteration {best_iter}'+(' (the BC starting point: no PPO iterate beat it)' if best_iter==0 else ''))
         plot_training(history,os.path.join(out_dir,'training_curves.png'),f'{name}: MAPPO training')
 
     final_env=make_env(num_envs=args.final_eval_envs,seed=seed+2000,
@@ -525,9 +564,10 @@ def run_experiment(name,make_env,args):
     if args.eval_only and args.num_seeds!=1:
         raise ValueError('--eval_only requires --num_seeds 1')
     all_runs=[]
+    base_dir=os.path.join(args.out_dir,name,*([args.run_name] if args.run_name else []))
     for i in range(args.num_seeds):
         seed=args.seed+i
-        out_dir=os.path.join(args.out_dir,name)
+        out_dir=base_dir
         if args.num_seeds>1:out_dir=os.path.join(out_dir,f'seed_{seed}')
         print(f'\n=== {name} | seed {seed} ({i+1}/{args.num_seeds}) ===')
         all_runs.append(_run_one(name,make_env,args,seed,out_dir))
@@ -542,7 +582,7 @@ def run_experiment(name,make_env,args):
                 agg[controller][metric]={'mean':float(finite.mean()) if len(finite) else float('nan'),
                                          'std':float(finite.std(ddof=1)) if len(finite)>1 else 0.,
                                          'per_seed':x.tolist()}
-        path=os.path.join(args.out_dir,name,'multi_seed_summary.json')
+        path=os.path.join(base_dir,'multi_seed_summary.json')
         with open(path,'w') as f:json.dump(dict(seeds=list(range(args.seed,args.seed+args.num_seeds)),
                                                 summary=agg),f,indent=2)
         print(f'Across-seed summary written to {path}')
