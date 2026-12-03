@@ -51,6 +51,10 @@ class DisplacementFormationConfig:
     angle: float = 0.0              # template orientation [rad] in the common frame
     randomize_template: bool = False
     side_range: tuple = (1.0, 2.0)  # used only when randomize_template (angle ~ U[0, 2pi))
+
+    #---comms--
+    comm_noise_std: float = 0.0 # AWGN std [m] on the communicated relative-position
+    
     # ---- success ----
     tol: float = 0.05               # max |displacement error| [m]
     vel_tol: float = 0.25           # loose enough to stay reachable while exploring
@@ -60,7 +64,7 @@ class DisplacementFormationConfig:
     huber_delta: float = 0.1
     w_effort: float = 0.02
     w_rate: float = 0.2
-    w_collision: float = 2000.0      # large on purpose: must outweigh the time lost by detouring
+    w_collision: float = 600.0      # large on purpose: must outweigh the time lost by detouring
     safe_dist: float = 0.4
     success_bonus: float = 5.0
     # ---- analytic expert (BC warm start and baseline) ----
@@ -89,6 +93,9 @@ class DisplacementFormationEnv:
         self.auto_reset = auto_reset
         self.terminate_on_success = terminate_on_success
         self.rng = np.random.default_rng(seed)
+
+        self.rng = np.random.default_rng(seed)
+        self.comm_rng = np.random.default_rng(seed + 10_000_003)
 
         B, N = num_envs, self.N
         self.pos = np.zeros((B, N, 2))
@@ -158,11 +165,18 @@ class DisplacementFormationEnv:
         return rel, err, dist
 
     def _obs(self):
-        rel, err, _ = self._geometry()
+        rel, err, _ = self._geometry()                       # TRUE state
+        cfg = self.cfg
+        rel_obs = rel
+        if cfg.comm_noise_std > 0:
+            rel_obs = rel + self.comm_rng.normal(0.0, cfg.comm_noise_std, size=rel.shape)
+        rel_des = self.template[:, self.NEIGH] - self.template[:, :, None, :]
+        err_obs = rel_obs - rel_des                            # error as perceived through noisy comms
+
         B, N = self.num_envs, self.N
         obs = np.concatenate(
-            [(rel / 4.0).reshape(B, N, 4), (err / 2.0).reshape(B, N, 4),
-             self.vel / self.cfg.max_speed],
+            [(rel_obs / 4.0).reshape(B, N, 4), (err_obs / 2.0).reshape(B, N, 4),
+            self.vel / self.cfg.max_speed],
             axis=-1,
         )
         return obs.astype(np.float32)
@@ -239,12 +253,13 @@ def main():
     add_common_args(parser)
     parser.add_argument("--side", type=float, default=1.5, help="triangle side length [m]")
     parser.add_argument("--angle", type=float, default=0.0, help="template orientation [rad]")
-    parser.add_argument("--random_template", action="store_true",
-                        help="random template size and rotation every episode")
+    parser.add_argument("--random_template", action="store_true", help="random template size and rotation every episode")
+    parser.add_argument("--comm_noise_std", type=float, default=0.0, help="AWGN std [m] on communicated relative positions")
     args = parser.parse_args()
 
     cfg = DisplacementFormationConfig(side=args.side, angle=args.angle,
-                                      randomize_template=args.random_template)
+                                  randomize_template=args.random_template,
+                                  comm_noise_std=args.comm_noise_std)
 
     def make_env(**kw):
         return DisplacementFormationEnv(cfg=cfg, **kw)
