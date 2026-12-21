@@ -26,6 +26,17 @@ Reward (per robot, uses only that robot's own two edges, so credit assignment is
     - w_coll   * sum_edges relu(safe - distance)^2
     + success_bonus once, when the formation has been held for hold_steps steps
 
+Extensions (all optional, default OFF so earlier results are reproducible)
+    --control_mode residual   the policy outputs a CORRECTION added to the analytic safe controller
+                              evaluated on what the robot actually measures (noisy rel. positions).
+                              The repulsion / approach-speed limit is therefore built in, not cloned.
+    --shield_in_loop          the avoidance filter (safety.py), fed with the MEASURED state, is applied to
+                              the command inside env.step, in training AND evaluation. The policy learns
+                              the shielded dynamics; w_shield penalises how much the shield had to change
+                              the command, so the policy learns to stay away from the boundary itself.
+    --w_barrier B             long-range smooth barrier  B * (1/d - 1/d0)^2  for d < d0 (barrier_dist), so
+                              there is a gradient well before the 0.4 m hinge of w_collision acts.
+
 Run:   python displacement_formation.py                      (train + evaluate + plots)
        python displacement_formation.py --random_template    (random size + rotation per episode)
        python displacement_formation.py --eval_only runs/displacement_based/best.pt
@@ -64,9 +75,16 @@ class DisplacementFormationConfig:
     huber_delta: float = 0.1
     w_effort: float = 0.02
     w_rate: float = 0.2
-    w_collision: float = 600.0      # large on purpose: must outweigh the time lost by detouring
+    w_collision: float = 2000.0      # large on purpose: must outweigh the time lost by detouring
     safe_dist: float = 0.4
     success_bonus: float = 5.0
+    # ---- extensions: built-in repulsion ----
+    control_mode: str = "direct"    # "direct": policy = command | "residual": command = safe analytic + scale * policy
+    residual_scale: float = 0.5     # max size of the learned correction (fraction of max_speed)
+    shield_in_loop: bool = False    # avoidance filter on the executed command (uses the MEASURED state)
+    w_shield: float = 0.5           # penalty on |executed - requested|^2 (shield intervention)
+    w_barrier: float = 0.0          # long-range barrier weight (0 = off)
+    barrier_dist: float = 0.9       # barrier range d0 [m]; keep below the formation spacing
     # ---- analytic expert (BC warm start and baseline) ----
     expert_gain: float = 1.0
     # ---- collision avoidance of the analytic controller (see safety.py) ----
@@ -93,9 +111,7 @@ class DisplacementFormationEnv:
         self.auto_reset = auto_reset
         self.terminate_on_success = terminate_on_success
         self.rng = np.random.default_rng(seed)
-
-        self.rng = np.random.default_rng(seed)
-        self.comm_rng = np.random.default_rng(seed + 10_000_003)
+        self.comm_rng = np.random.default_rng(seed + 10_000_003)   # channel noise stream
 
         B, N = num_envs, self.N
         self.pos = np.zeros((B, N, 2))
@@ -115,6 +131,7 @@ class DisplacementFormationEnv:
     def reset(self, seed=None):
         if seed is not None:
             self.rng = np.random.default_rng(seed)
+            self.comm_rng = np.random.default_rng(seed + 10_000_003)   # same noise for the same seed
         self._reset_idx(np.arange(self.num_envs))
         return self._obs()
 
@@ -172,6 +189,7 @@ class DisplacementFormationEnv:
             rel_obs = rel + self.comm_rng.normal(0.0, cfg.comm_noise_std, size=rel.shape)
         rel_des = self.template[:, self.NEIGH] - self.template[:, :, None, :]
         err_obs = rel_obs - rel_des                            # error as perceived through noisy comms
+        self._meas_rel = rel_obs                               # what the robots measure (used by base / shield)
 
         B, N = self.num_envs, self.N
         obs = np.concatenate(
@@ -182,18 +200,48 @@ class DisplacementFormationEnv:
         return obs.astype(np.float32)
 
     # ----------------------------------------------------------------- expert
-    def expert_action(self):
-        """Classic displacement-based consensus law: u_i = k * sum_j [(p_j - p_i) - (c_j - c_i)]."""
-        rel, err, dist = self._geometry()
+    def _nominal(self, rel, err, dist):
+        """Analytic law (+ avoidance) evaluated on whatever (rel, err, dist) it is given, in units of max_speed."""
         u = self.cfg.expert_gain * err.sum(axis=2)
         if self.cfg.expert_avoidance:
             u = apply_avoidance(u, rel, dist, self.cfg)
         return np.clip(u / self.cfg.max_speed, -1.0, 1.0)
 
+    def _measured(self):
+        """(rel, err, dist) as MEASURED by the robots (noisy if comm_noise_std > 0)."""
+        rel = self._meas_rel
+        rel_des = self.template[:, self.NEIGH] - self.template[:, :, None, :]
+        return rel, rel - rel_des, np.linalg.norm(rel, axis=-1)
+
+    def analytic_action(self):
+        """Full analytic controller on the TRUE state (baseline and teacher). Always a command in [-1,1]."""
+        return self._nominal(*self._geometry())
+
+    def expert_action(self):
+        """Label in the POLICY's action space. direct: the analytic command. residual: the correction that
+        turns the base controller (measured state) into the analytic command (true state)."""
+        target = self.analytic_action()
+        if self.cfg.control_mode != "residual":
+            return target
+        base = self._nominal(*self._measured())
+        return np.clip((target - base) / self.cfg.residual_scale, -1.0, 1.0)
+
     # ------------------------------------------------------------------- step
     def step(self, actions):
         cfg = self.cfg
-        a = np.clip(np.asarray(actions, dtype=np.float64), -1.0, 1.0)
+        a_pol = np.clip(np.asarray(actions, dtype=np.float64), -1.0, 1.0)
+        rel_m, err_m, dist_m = self._measured()                            # measured state, as in the observation
+        if cfg.control_mode == "residual":
+            a = np.clip(self._nominal(rel_m, err_m, dist_m) + cfg.residual_scale * a_pol, -1.0, 1.0)
+        else:
+            a = a_pol
+        intervention = np.zeros(self.num_envs)
+        shield_pen = np.zeros(a.shape[:2])
+        if cfg.shield_in_loop:
+            a_safe = np.clip(apply_avoidance(a * cfg.max_speed, rel_m, dist_m, cfg) / cfg.max_speed, -1.0, 1.0)
+            shield_pen = ((a_safe - a) ** 2).sum(axis=-1)
+            intervention = np.linalg.norm(a_safe - a, axis=-1).max(axis=1)
+            a = a_safe                                                     # executed command
 
         dv = a * cfg.max_speed - self.vel
         mag = np.linalg.norm(dv, axis=-1, keepdims=True)
@@ -219,8 +267,11 @@ class DisplacementFormationEnv:
         effort = (a ** 2).sum(axis=-1)
         rate = ((a - self.prev_act) ** 2).sum(axis=-1)
         collision = (np.maximum(cfg.safe_dist - dist, 0.0) ** 2).sum(axis=-1)
+        d0 = cfg.barrier_dist
+        barrier = np.where(dist < d0, (1.0 / np.maximum(dist, 0.05) - 1.0 / d0) ** 2, 0.0).sum(axis=-1)
         reward = (-cfg.w_track * track - cfg.w_effort * effort
-                  - cfg.w_rate * rate - cfg.w_collision * collision)
+                  - cfg.w_rate * rate - cfg.w_collision * collision
+                  - cfg.w_barrier * barrier - cfg.w_shield * shield_pen)
         first_success = success & ~self.bonus_given
         reward = reward + cfg.success_bonus * first_success[:, None]
         self.bonus_given |= success
@@ -232,6 +283,7 @@ class DisplacementFormationEnv:
             "speed": speed,
             "success": success,
             "min_sep": dist.min(axis=(1, 2)),
+            "intervention": intervention,
             "ep_len": self.t.copy(),
             "final_obs": final_obs,
         }
@@ -255,11 +307,21 @@ def main():
     parser.add_argument("--angle", type=float, default=0.0, help="template orientation [rad]")
     parser.add_argument("--random_template", action="store_true", help="random template size and rotation every episode")
     parser.add_argument("--comm_noise_std", type=float, default=0.0, help="AWGN std [m] on communicated relative positions")
+    parser.add_argument("--control_mode", choices=["direct", "residual"], default="direct",
+                        help="residual: policy output is a correction added to the safe analytic controller")
+    parser.add_argument("--residual_scale", type=float, default=0.5, help="max residual (fraction of max_speed)")
+    parser.add_argument("--shield_in_loop", action="store_true", help="avoidance filter inside env.step (train + eval)")
+    parser.add_argument("--w_shield", type=float, default=0.5, help="penalty on shield intervention")
+    parser.add_argument("--w_barrier", type=float, default=0.0, help="long-range barrier weight (0 = off)")
+    parser.add_argument("--barrier_dist", type=float, default=0.9, help="barrier range [m]")
     args = parser.parse_args()
 
     cfg = DisplacementFormationConfig(side=args.side, angle=args.angle,
                                   randomize_template=args.random_template,
-                                  comm_noise_std=args.comm_noise_std)
+                                  comm_noise_std=args.comm_noise_std,
+                                  control_mode=args.control_mode, residual_scale=args.residual_scale,
+                                  shield_in_loop=args.shield_in_loop, w_shield=args.w_shield,
+                                  w_barrier=args.w_barrier, barrier_dist=args.barrier_dist)
 
     def make_env(**kw):
         return DisplacementFormationEnv(cfg=cfg, **kw)

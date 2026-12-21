@@ -25,7 +25,8 @@ The environment interface expected (numpy, vectorised):
     env.num_envs, env.N, env.obs_dim, env.act_dim, env.dt, env.max_steps, env.tol, env.cfg
     env.reset(seed=None)            -> obs (B,N,D)
     env.step(actions (B,N,A))       -> obs, rewards (B,N), terminated (B,), truncated (B,), info
-    env.expert_action()             -> (B,N,A) analytic controller, used for BC and as a baseline
+    env.expert_action()             -> (B,N,A) analytic controller, used for BC (label in the policy's action space)
+    env.analytic_action()           -> (optional) full analytic controller used as the baseline (default: expert_action)
     info keys: err, speed, success, min_sep, ep_len, final_obs
 """
 import copy
@@ -61,7 +62,7 @@ def add_common_args(p):
     g.add_argument("--bc_avoid_scale", type=float, default=1.0, help="scale avoid_radius/avoid_dist during BC demo collection only (default: 1.0 = no change)")
 
     g = p.add_argument_group("PPO")
-    add(g, "iters", int, 400, "PPO iterations")
+    add(g, "iters", int, 600, "PPO iterations")
     add(g, "num_envs", int, 64, "parallel environments for training")
     add(g, "rollout_len", int, 150, "steps per environment per iteration")
     add(g, "epochs", int, 8, "optimisation epochs per iteration")
@@ -69,7 +70,7 @@ def add_common_args(p):
     add(g, "gamma", float, 0.99, "discount")
     add(g, "gae_lambda", float, 0.95, "GAE lambda")
     add(g, "clip", float, 0.2, "PPO clip range")
-    add(g, "ent_coef", float, 0.001, "entropy bonus (0 = off)")
+    add(g, "ent_coef", float, 0.0, "entropy bonus (0 = off)")
     add(g, "vf_coef", float, 0.5, "value-loss weight")
     add(g, "max_grad_norm", float, 0.5, "gradient clipping")
     add(g, "target_kl", float, 0.02, "stop the epochs early when the KL exceeds 1.5x this")
@@ -548,7 +549,7 @@ def _run_one(name,make_env,args,seed,out_dir):
         bc_actor=Actor(env.obs_dim,env.act_dim,args.hidden,math.log(args.init_std)).to(device)
         bc_actor.load_state_dict(bc_state)
         res['BC only']=rollout_eval(final_env,make_policy_fn(bc_actor,device),seed+2000)
-    res['Analytic controller']=rollout_eval(final_env,lambda obs:final_env.expert_action(),seed+2000)
+    res['Analytic controller']=rollout_eval(final_env,lambda obs:getattr(final_env,'analytic_action',final_env.expert_action)(),seed+2000)
     summaries={k:summarize(v,final_env) for k,v in res.items()}
     print(f'\nFINAL EVALUATION (seed {seed}, {args.final_eval_envs} matched episodes)')
     for label,metrics in summaries.items():
