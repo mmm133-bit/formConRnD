@@ -1,0 +1,77 @@
+{
+  "args": {
+    "skip_train": false,
+    "eval_existing": true,
+    "include_raw": false,
+    "train_sigmas": [
+      0.1,
+      0.2
+    ],
+    "test_sigmas": [
+      0.0,
+      0.1,
+      0.2
+    ],
+    "clean_ckpt": "runs/displacement_based/best.pt",
+    "no_clean": false,
+    "existing_dir": "runs/noisy_sweep",
+    "out_dir": null,
+    "kalman_accel_std": 2.0,
+    "kalman_init_vel_std": 1.0,
+    "train_seed": 0,
+    "seed": 2000,
+    "num_envs": 20,
+    "iters": 400,
+    "train_envs": 64,
+    "device": "cpu"
+  },
+  "checkpoints": {
+    "clean": "runs\\displacement_based\\best.pt",
+    "train_s0.1": "runs\\noisy_sweep\\train_s0.1\\displacement_based\\best.pt",
+    "train_s0.2": "runs\\noisy_sweep\\train_s0.2\\displacement_based\\best.pt"
+  },
+  "config": {
+    "dt": 0.05,
+    "max_steps": 300,
+    "max_speed": 1.0,
+    "max_accel": 2.0,
+    "spawn_range": 3.0,
+    "min_init_separation": 0.5,
+    "side": 1.5,
+    "angle": 0.0,
+    "randomize_template": false,
+    "side_range": [
+      1.0,
+      2.0
+    ],
+    "comm_noise_std": 0.0,
+    "use_kalman": false,
+    "kalman_accel_std": 2.0,
+    "kalman_init_vel_std": 1.0,
+    "tol": 0.05,
+    "vel_tol": 0.25,
+    "hold_steps": 10,
+    "w_track": 1.0,
+    "huber_delta": 0.1,
+    "w_effort": 0.02,
+    "w_rate": 0.2,
+    "w_collision": 600.0,
+    "safe_dist": 0.4,
+    "success_bonus": 5.0,
+    "expert_gain": 1.0,
+    "expert_avoidance": true,
+    "avoid_radius": 0.8,
+    "avoid_gain": 1.0,
+    "avoid_swirl": 1.0,
+    "avoid_brake": 1.5,
+    "avoid_dist": 0.5
+  },
+  "modes": [
+    "kalman",
+    "kalman_shielded",
+    "raw",
+    "shielded"
+  ],
+  "training_source": "original_NO_KF",
+  "note": "clean row is the original clean-trained checkpoint"
+}

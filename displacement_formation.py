@@ -35,6 +35,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from safety import apply_avoidance
+from kalman_filter import RelativePositionKalman
 
 
 @dataclass
@@ -54,6 +55,9 @@ class DisplacementFormationConfig:
 
     #---comms--
     comm_noise_std: float = 0.0 # AWGN std [m] on the communicated relative-position
+    use_kalman: bool = False
+    kalman_accel_std: float = 2.0  # assumed relative acceleration std [m/s^2]
+    kalman_init_vel_std: float = 1.0  # initial relative velocity uncertainty [m/s]
     
     # ---- success ----
     tol: float = 0.05               # max |displacement error| [m]
@@ -109,6 +113,15 @@ class DisplacementFormationEnv:
         self.dt = self.cfg.dt
         self.max_steps = self.cfg.max_steps
         self.tol = self.cfg.tol
+        # A zero-noise channel already gives exact relative positions; bypass the KF.
+        self.kalman = None
+        if self.cfg.use_kalman and self.cfg.comm_noise_std > 0:
+            self.kalman = RelativePositionKalman(
+                B, N, self.NEIGH.shape[1], self.dt,
+                measurement_std=self.cfg.comm_noise_std,
+                accel_std=self.cfg.kalman_accel_std,
+                init_vel_std=self.cfg.kalman_init_vel_std,
+            )
         self.reset()
 
     # ------------------------------------------------------------------ reset
@@ -155,6 +168,10 @@ class DisplacementFormationEnv:
         self.t[idx] = 0
         self.hold[idx] = 0
         self.bonus_given[idx] = False
+        if self.kalman is not None:
+            pos = self.pos[idx]
+            rel = pos[:, self.NEIGH] - pos[:, :, None, :]
+            self.kalman.reset(idx, self._noisy_relative_position(rel))
 
     # --------------------------------------------------------------- geometry
     def _geometry(self):
@@ -164,12 +181,18 @@ class DisplacementFormationEnv:
         dist = np.linalg.norm(rel, axis=-1)
         return rel, err, dist
 
+    def _noisy_relative_position(self, rel):
+        if self.cfg.comm_noise_std > 0:
+            return rel + self.comm_rng.normal(0.0, self.cfg.comm_noise_std, size=rel.shape)
+        return rel
+
     def _obs(self):
         rel, err, _ = self._geometry()                       # TRUE state
-        cfg = self.cfg
-        rel_obs = rel
-        if cfg.comm_noise_std > 0:
-            rel_obs = rel + self.comm_rng.normal(0.0, cfg.comm_noise_std, size=rel.shape)
+        if self.kalman is None:
+            rel_obs = self._noisy_relative_position(rel)
+        else:
+            # Read only: the filter advances in step(), never when obs is read.
+            rel_obs = self.kalman.position
         rel_des = self.template[:, self.NEIGH] - self.template[:, :, None, :]
         err_obs = rel_obs - rel_des                            # error as perceived through noisy comms
 
@@ -226,6 +249,9 @@ class DisplacementFormationEnv:
         self.bonus_given |= success
         self.prev_act = a
 
+        # One noisy observation and exactly one KF update per physical timestep.
+        if self.kalman is not None:
+            self.kalman.update(self._noisy_relative_position(rel))
         final_obs = self._obs()
         info = {
             "err": max_err,
@@ -255,11 +281,19 @@ def main():
     parser.add_argument("--angle", type=float, default=0.0, help="template orientation [rad]")
     parser.add_argument("--random_template", action="store_true", help="random template size and rotation every episode")
     parser.add_argument("--comm_noise_std", type=float, default=0.0, help="AWGN std [m] on communicated relative positions")
+    parser.add_argument("--kalman", action="store_true", help="filter incoming relative positions")
+    parser.add_argument("--kalman_accel_std", type=float, default=2.0,
+                        help="assumed relative acceleration std [m/s^2] for process noise")
+    parser.add_argument("--kalman_init_vel_std", type=float, default=1.0,
+                        help="initial relative velocity uncertainty [m/s]")
     args = parser.parse_args()
 
     cfg = DisplacementFormationConfig(side=args.side, angle=args.angle,
                                   randomize_template=args.random_template,
-                                  comm_noise_std=args.comm_noise_std)
+                                  comm_noise_std=args.comm_noise_std,
+                                  use_kalman=args.kalman,
+                                  kalman_accel_std=args.kalman_accel_std,
+                                  kalman_init_vel_std=args.kalman_init_vel_std)
 
     def make_env(**kw):
         return DisplacementFormationEnv(cfg=cfg, **kw)
