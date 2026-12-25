@@ -4,13 +4,24 @@
     "eval_existing": true,
     "include_raw": false,
     "train_sigmas": [
+      0.02,
+      0.05,
       0.1,
+      0.12,
+      0.14,
+      0.16,
+      0.18,
       0.2
     ],
     "test_sigmas": [
       0.0,
+      0.01,
+      0.02,
+      0.05,
       0.1,
-      0.2
+      0.15,
+      0.2,
+      0.25
     ],
     "clean_ckpt": "runs/displacement_based/best.pt",
     "no_clean": false,
@@ -20,14 +31,20 @@
     "kalman_init_vel_std": 1.0,
     "train_seed": 0,
     "seed": 2000,
-    "num_envs": 20,
+    "num_envs": 200,
     "iters": 400,
     "train_envs": 64,
     "device": "cpu"
   },
   "checkpoints": {
     "clean": "runs\\displacement_based\\best.pt",
+    "train_s0.02": "runs\\noisy_sweep\\train_s0.02\\displacement_based\\best.pt",
+    "train_s0.05": "runs\\noisy_sweep\\train_s0.05\\displacement_based\\best.pt",
     "train_s0.1": "runs\\noisy_sweep\\train_s0.1\\displacement_based\\best.pt",
+    "train_s0.12": "runs\\noisy_sweep\\train_s0.12\\displacement_based\\best.pt",
+    "train_s0.14": "runs\\noisy_sweep\\train_s0.14\\displacement_based\\best.pt",
+    "train_s0.16": "runs\\noisy_sweep\\train_s0.16\\displacement_based\\best.pt",
+    "train_s0.18": "runs\\noisy_sweep\\train_s0.18\\displacement_based\\best.pt",
     "train_s0.2": "runs\\noisy_sweep\\train_s0.2\\displacement_based\\best.pt"
   },
   "config": {
